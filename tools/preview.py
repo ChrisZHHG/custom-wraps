@@ -70,6 +70,11 @@ FAR_MIRROR_POINTS = [
     ((712, 384), (243, 405)), ((660, 384), (259, 389)),
     ((684, 369), (250, 384)), ((680, 399), (248, 409)),
 ]
+EXTRA_BODY_POLYS = [
+    [(428, 522), (470, 526), (516, 440), (522, 408), (500, 410), (440, 470)],
+    [(698, 338), (700, 294), (816, 294), (816, 338)],
+    [(216, 446), (218, 412), (258, 412), (258, 446)],
+]
 FAR_FENDER_POINTS = [
     ((712, 330), (222, 444)), ((705, 260), (155, 470)), ((702, 185), (100, 505)),
     ((697, 110), (58, 577)), ((730, 330), (212, 438)), ((725, 260), (147, 462)),
@@ -151,6 +156,8 @@ def render_left(wrap_rgba, vehicle_rgb):
     body = np.zeros(shape, bool)
     for _, region in parts:
         body |= region
+    for poly in EXTRA_BODY_POLYS:
+        body |= polygon_mask(poly, shape)
     body = ndimage.binary_dilation(body, iterations=3)
     paint &= body
     for points, region in parts:

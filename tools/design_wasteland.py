@@ -133,19 +133,72 @@ def draw_rivet(draw, x, y, r=3.2):
     draw.ellipse([x - r * 0.75, y - r * 0.75, x + r * 0.1, y + r * 0.1], fill=(178, 172, 160, 255))
 
 
+def matte_black(t):
+    """Sun-faded matte black paint with low-frequency tone variation."""
+    shape = t.alpha.shape
+    tone = fbm(shape, 11, base_cells=6)
+    grain = fbm(shape, 12, base_cells=64, octaves=3)
+    base = 22.0 + 16.0 * tone + 8.0 * grain
+    rgb = np.dstack([base * 1.0, base * 0.96, base * 0.90]).astype(np.float32)
+    rgb[t.mask(my.HOOD, my.ROOF_RAIL_L, my.ROOF_RAIL_R)] += 7.0
+    return rgb
+
+
+def weather(rgb, t, low, sides, rng, protect=None, plate_alpha=None, marks_count=300):
+    """Rust, rust drips, desert dust, scratches and bullet holes.
+
+    protect (0..1) lowers rust and dust over artwork that must stay readable.
+    """
+    shape = t.alpha.shape
+    protect = np.zeros(shape, np.float32) if protect is None else protect
+    plate_alpha = np.zeros(shape, np.float32) if plate_alpha is None else plate_alpha
+
+    rust_noise = fbm(shape, 41, base_cells=10, octaves=6)
+    edge_near = np.exp(-t.edge_distance / 22.0)
+    mirrors = t.mask(my.MIRROR_L, my.MIRROR_R).astype(np.float32)
+    rust_score = rust_noise + 0.15 * edge_near + 0.20 * low + 0.15 * mirrors
+    rust_mask = smoothstep(0.90, 0.95, rust_score) * (1.0 - 0.7 * protect)
+    rust_mask = np.maximum(rust_mask, smoothstep(0.70, 0.78, rust_score) * plate_alpha)
+    rust_color = gradient_map(fbm(shape, 42, base_cells=40, octaves=4), RUST_STOPS)
+    pits = (fbm(shape, 43, base_cells=128, octaves=2) > 0.78) & (rust_mask > 0.5)
+    rust_color[pits] *= 0.55
+    rgb = rgb * (1 - rust_mask[..., None]) + rust_color * rust_mask[..., None]
+
+    streaks = fbm((shape[0], 64), 44, base_cells=8, octaves=4)
+    streaks = np.asarray(Image.fromarray(streaks.astype(np.float32), "F").resize((shape[1], shape[0])))
+    drip = smoothstep(0.62, 0.80, streaks) * smoothstep(0.35, 0.85, low) * 0.35 * (1.0 - protect)
+    rgb = blend(rgb, (120, 60, 26), drip * sides)
+
+    dust_noise = fbm(shape, 51, base_cells=12, octaves=5)
+    dust = smoothstep(0.60, 1.0, low + 0.25 * (dust_noise - 0.5)) * (0.55 + 0.45 * dust_noise)
+    dust = np.clip(dust, 0.0, 0.75) * (1.0 - 0.6 * protect)
+    sand = gradient_map(fbm(shape, 53, base_cells=30, octaves=4), SAND_STOPS)
+    rgb = rgb * (1 - dust[..., None]) + sand * dust[..., None]
+
+    marks = Image.new("RGBA", (t.width, t.height), (0, 0, 0, 0))
+    md = ImageDraw.Draw(marks)
+    for _ in range(marks_count):
+        x0, y0 = rng.uniform(130, 900), rng.uniform(0, 1024)
+        angle = rng.normal(np.pi / 2, 0.5) if rng.random() < 0.7 else rng.uniform(0, np.pi)
+        length = rng.uniform(8, 60)
+        x1, y1 = x0 + np.cos(angle) * length, y0 + np.sin(angle) * length
+        shade = int(rng.uniform(120, 210))
+        md.line([x0, y0, x1, y1], fill=(shade, shade - 6, shade - 14, int(rng.uniform(50, 140))), width=1)
+    for _ in range(marks_count // 12):
+        cx, cy = rng.uniform(150, 880), rng.uniform(100, 1000)
+        r = rng.uniform(2.0, 3.6)
+        md.ellipse([cx - r - 2, cy - r - 2, cx + r + 2, cy + r + 2], fill=(150, 140, 125, 120))
+        md.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(8, 6, 5, 255))
+    return paste_rgba(rgb, marks)
+
+
 def build(output):
     t = Template(my.TEMPLATE_PATH)
     shape = t.alpha.shape
     rng = np.random.default_rng(1979)
     left, right, u, v = my.side_fields(t)
     low = lowness_field(t, v)
-
-    tone = fbm(shape, 11, base_cells=6)
-    grain = fbm(shape, 12, base_cells=64, octaves=3)
-    base = 22.0 + 16.0 * tone + 8.0 * grain
-    rgb = np.dstack([base * 1.0, base * 0.96, base * 0.90]).astype(np.float32)
-    top = t.mask(my.HOOD, my.ROOF_RAIL_L, my.ROOF_RAIL_R)
-    rgb[top] += 7.0
+    rgb = matte_black(t)
 
     chips = smoothstep(0.80, 0.86, fbm(shape, 21, base_cells=24, octaves=4)).astype(np.float32)
 
@@ -175,43 +228,7 @@ def build(output):
     plate_rgb = np.asarray(plates, np.float32)[..., :3] * (0.75 + 0.5 * plate_tone[..., None])
     rgb = rgb * (1 - plate_alpha[..., None]) + plate_rgb * plate_alpha[..., None]
 
-    rust_noise = fbm(shape, 41, base_cells=10, octaves=6)
-    edge_near = np.exp(-t.edge_distance / 22.0)
-    mirrors = t.mask(my.MIRROR_L, my.MIRROR_R).astype(np.float32)
-    rust_score = rust_noise + 0.15 * edge_near + 0.20 * low + 0.15 * mirrors
-    rust_mask = smoothstep(0.90, 0.95, rust_score) * (1.0 - 0.7 * flame_cover)
-    rust_mask = np.maximum(rust_mask, smoothstep(0.70, 0.78, rust_score) * plate_alpha)
-    rust_color = gradient_map(fbm(shape, 42, base_cells=40, octaves=4), RUST_STOPS)
-    pits = (fbm(shape, 43, base_cells=128, octaves=2) > 0.78) & (rust_mask > 0.5)
-    rust_color[pits] *= 0.55
-    rgb = rgb * (1 - rust_mask[..., None]) + rust_color * rust_mask[..., None]
-
-    streaks = fbm((shape[0], 64), 44, base_cells=8, octaves=4)
-    streaks = np.asarray(Image.fromarray(streaks.astype(np.float32), "F").resize((shape[1], shape[0])))
-    drip = smoothstep(0.62, 0.80, streaks) * smoothstep(0.35, 0.85, low) * 0.35
-    rgb = blend(rgb, (120, 60, 26), drip * sides)
-
-    dust_noise = fbm(shape, 51, base_cells=12, octaves=5)
-    dust = smoothstep(0.60, 1.0, low + 0.25 * (dust_noise - 0.5)) * (0.55 + 0.45 * dust_noise)
-    dust = np.clip(dust, 0.0, 0.75)
-    sand = gradient_map(fbm(shape, 53, base_cells=30, octaves=4), SAND_STOPS)
-    rgb = rgb * (1 - dust[..., None]) + sand * dust[..., None]
-
-    marks = Image.new("RGBA", (t.width, t.height), (0, 0, 0, 0))
-    md = ImageDraw.Draw(marks)
-    for _ in range(300):
-        x0, y0 = rng.uniform(130, 900), rng.uniform(0, 1024)
-        angle = rng.normal(np.pi / 2, 0.5) if rng.random() < 0.7 else rng.uniform(0, np.pi)
-        length = rng.uniform(8, 60)
-        x1, y1 = x0 + np.cos(angle) * length, y0 + np.sin(angle) * length
-        shade = int(rng.uniform(120, 210))
-        md.line([x0, y0, x1, y1], fill=(shade, shade - 6, shade - 14, int(rng.uniform(50, 140))), width=1)
-    for _ in range(26):
-        cx, cy = rng.uniform(150, 880), rng.uniform(100, 1000)
-        r = rng.uniform(2.0, 3.6)
-        md.ellipse([cx - r - 2, cy - r - 2, cx + r + 2, cy + r + 2], fill=(150, 140, 125, 120))
-        md.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(8, 6, 5, 255))
-    rgb = paste_rgba(rgb, marks)
+    rgb = weather(rgb, t, low, sides, rng, protect=flame_cover, plate_alpha=plate_alpha)
 
     rivets = Image.new("RGBA", (t.width, t.height), (0, 0, 0, 0))
     rd = ImageDraw.Draw(rivets)
