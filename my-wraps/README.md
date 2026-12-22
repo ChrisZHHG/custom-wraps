@@ -10,6 +10,14 @@ Creations → Wrap → Upload. Apply them in Toybox → Paint Shop → Wrap.
 | `Wraps/Wasteland_V8.png` | Weathered matte-black desert war car with hot-rod flames, rust and dust |
 | `Wraps/Zombie_Sled.png` | BC-plate sunset and snowy mountains, bobsled stripes, race roundel, zombie handprints |
 
+## Previews
+
+`previews/*_preview.png` show each wrap projected onto the official
+Model Y Standard picture (front-left and front-right 3/4 views) plus a
+flat sketch of the liftgate and rear bumper. The projection uses control
+points placed by hand, so treat it as a close approximation of what the
+car shows.
+
 ## Regenerate
 
 ```bash
@@ -17,6 +25,7 @@ pip install numpy pillow scipy
 python3 tools/panel_map.py modely-2025-base/template.png my-wraps/Wraps/Panel_Map.png
 python3 tools/design_wasteland.py
 python3 tools/design_snow_sled.py
+python3 tools/preview.py my-wraps/Wraps/Zombie_Sled.png my-wraps/previews/Zombie_Sled_preview.png "Zombie Sled"
 ```
 
 Panel names and directions used by the design scripts are in
