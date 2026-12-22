@@ -2,10 +2,11 @@
 
 Hood: a full mural of a red-suited guitarist on bungee cords in front of a
 speaker wall, silhouetted against a huge desert sun, firing a flamethrower
-jet out of a double-neck guitar. Front bumper: a clenched grin of long
-horse teeth in a chrome respirator frame. Front doors: WITNESS ME! in
-chalky war paint. Rear doors: skull over crossed pistons. Rear: V8 and
-WITNESS ME. Mirrors: chrome. Everything else is weathered matte black.
+jet out of a double-neck guitar. Front bumper: a chrome-sprayed grin of
+crooked, chipped teeth with overspray and drips. Front doors: WITNESS ME!
+in chalky war paint. Rear doors: skull over crossed pistons. Wheel arches:
+rings of chrome spikes. Mirrors: matte black with a mist of chrome overspray.
+Rear: V8 and WITNESS ME. Everything else is weathered matte black.
 
 Usage: python3 tools/design_witness_me.py [output.png]
 """
@@ -31,9 +32,12 @@ HS = 3
 HOOD_W, HOOD_H = 280, 210
 HOOD_ORIGIN = (371, 100)
 
-BUMPER_W, BUMPER_H = 400, 64
-BUMPER_ORIGIN = (311, 26)
+BUMPER_W, BUMPER_H = 400, 86
+BUMPER_ORIGIN = (311, 4)
 BK = 4
+
+FRONT_ARCH = ((137.0, 163.0), 84.5, (-100.0, -24.0))
+REAR_ARCH = ((665.5, 194.5), 96.0, (-160.0, -22.0))
 
 CHALK = (236, 232, 220)
 BONE = (233, 226, 208)
@@ -57,6 +61,16 @@ SKY_STOPS = [
     (0.60, (176, 70, 24)),
     (0.85, (240, 140, 48)),
     (1.00, (255, 192, 92)),
+]
+CHROME_STOPS = [
+    (0.00, (118, 124, 136)),
+    (0.16, (226, 230, 238)),
+    (0.34, (255, 255, 255)),
+    (0.48, (160, 166, 178)),
+    (0.56, (54, 58, 70)),
+    (0.70, (112, 118, 132)),
+    (0.88, (214, 218, 228)),
+    (1.00, (150, 156, 168)),
 ]
 SUN_STOPS = [
     (0.00, (255, 246, 196)),
@@ -535,7 +549,7 @@ def skull_emblem(size=(240, 210)):
 
 
 def side_canvases():
-    """Left and right side lettering and emblems in car-side view."""
+    """Left and right side lettering, emblems and arch spikes in car-side view."""
     left = Image.new("RGBA", (SIDE_W * S, SIDE_H * S), (0, 0, 0, 0))
     right = left.copy()
     line1 = painted_text("WITNESS", 182, 56, seed=71, drips=7)
@@ -545,6 +559,10 @@ def side_canvases():
         canvas.alpha_composite(line1, (int(x1 * S), int(48 * S)))
         canvas.alpha_composite(line2, (int(x2 * S), int(100 * S)))
         canvas.alpha_composite(skull, (int(xs * S), int(46 * S)))
+    for canvas, mirrored in ((left, False), (right, True)):
+        draw = ImageDraw.Draw(canvas)
+        for center, radius, angles in (FRONT_ARCH, REAR_ARCH):
+            spike_ring(draw, center, radius, angles, S, mirrored)
     return left, right
 
 
@@ -589,88 +607,204 @@ def place_on_template(rgb, cover, layer, center, angle, scale_to=None):
     return rgb, np.maximum(cover, a)
 
 
-def tooth_shape(draw, x0, x1, root, tip, k, upper):
-    """One long horse tooth from its root at the gum to a rounded biting edge."""
-    outline = OUTLINE + (255,)
-    r = (x1 - x0) * 0.32
-    y0, y1 = (root, tip) if upper else (tip, root)
-    draw.rounded_rectangle(pts([(x0, y0), (x1, y1)], k), radius=r * k, fill=(222, 206, 160, 255),
-                           outline=outline, width=max(1, int(0.9 * k)))
-    stain = (root, root + (tip - root) * 0.35) if upper else (root - (root - tip) * 0.35, root)
-    draw.rectangle(pts([(x0 + 0.9, min(stain)), (x1 - 0.9, max(stain))], k), fill=(168, 132, 80, 150))
-    draw.line(pts([(x0 + (x1 - x0) * 0.28, y0 + 2), (x0 + (x1 - x0) * 0.28, y1 - 2)], k),
-              fill=(250, 244, 222, 200), width=max(1, int(0.8 * k)))
+def iridescence(phase, strength):
+    """Oil-slick tint that shifts hue with phase, added on top of chrome."""
+    angle = 2 * np.pi * phase
+    return strength * np.stack([np.cos(angle), np.cos(angle + 2.1), np.cos(angle + 4.2)], axis=-1)
 
 
-def joe_grin():
-    """Upright bumper canvas: clenched horse teeth framed by a chrome respirator rim."""
+def tooth_polygon(x0, x1, root, tip, tilt, chip):
+    """Tooth outline from root to biting edge with rounded corners and an optional chipped corner."""
+    sign = 1.0 if tip > root else -1.0
+    length = abs(tip - root)
+    rr = min((x1 - x0) * 0.3, length * 0.4)
+    left_tip = [(x0 + tilt, tip - sign * rr), (x0 + tilt + rr * 0.3, tip - sign * rr * 0.3), (x0 + tilt + rr, tip)]
+    right_tip = [(x1 + tilt - rr, tip), (x1 + tilt - rr * 0.3, tip - sign * rr * 0.3), (x1 + tilt, tip - sign * rr)]
+    if chip == "left":
+        left_tip = [(x0 + tilt, tip - sign * length * 0.30), (x0 + tilt + (x1 - x0) * 0.18, tip - sign * length * 0.12),
+                    (x0 + tilt + (x1 - x0) * 0.36, tip)]
+    elif chip == "right":
+        right_tip = [(x1 + tilt - (x1 - x0) * 0.36, tip), (x1 + tilt - (x1 - x0) * 0.16, tip - sign * length * 0.14),
+                     (x1 + tilt, tip - sign * length * 0.30)]
+    return [(x0, root)] + left_tip + right_tip + [(x1, root)]
+
+
+def chrome_grin(seed=91):
+    """Upright bumper canvas: War-Boy grin with crooked, chipped teeth sprayed in chrome paint."""
     k = BK
-    w, h = BUMPER_W, BUMPER_H
-    layer = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(layer)
-    cx, half = w / 2, 178.0
+    w, h = BUMPER_W * k, BUMPER_H * k
+    rng = np.random.default_rng(seed)
+    cx, half = BUMPER_W / 2, 178.0
 
     def top(r):
-        return 9.0 - 4.0 * r ** 2
+        return 10.0 - 4.0 * r ** 2
 
     def bottom(r):
         return 56.0 - 34.0 * r ** 2
 
     def bite(r):
-        return top(r) + 0.6 * (bottom(r) - top(r))
+        return top(r) + 0.58 * (bottom(r) - top(r))
 
-    rel = np.linspace(-1, 1, 181)
-    upper_edge = [(cx + r * half, top(r)) for r in rel]
-    lower_edge = [(cx + r * half, bottom(r)) for r in rel[::-1]]
-    rim_out = [(cx + r * (half + 6), top(r) - 5) for r in rel] + [(cx + r * (half + 6), bottom(r) + 5) for r in rel[::-1]]
-    draw.polygon(pts(rim_out, k), fill=OUTLINE + (255,))
-    rim = [(cx + r * (half + 4.5), top(r) - 3.6) for r in rel] + \
-          [(cx + r * (half + 4.5), bottom(r) + 3.6) for r in rel[::-1]]
-    draw.polygon(pts(rim, k), fill=(176, 180, 186, 255))
-    draw.line(pts([(cx + r * (half + 3), top(r) - 2.4) for r in rel], k), fill=(244, 246, 250, 255), width=k)
-    draw.polygon(pts(upper_edge + lower_edge, k), fill=(84, 24, 20, 255), outline=OUTLINE + (255,))
+    rel = np.linspace(-1, 1, 241)
+    mouth_poly = [(cx + r * half, top(r)) for r in rel] + [(cx + r * half, bottom(r)) for r in rel[::-1]]
+    mouth_img = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mouth_img).polygon(pts(mouth_poly, k), fill=255)
+    mouth = np.asarray(mouth_img, np.float32) / 255.0
 
-    gum = 3.2
-    inner_top = [(cx + r * (half - 2), top(r) + gum) for r in rel]
-    inner_bottom = [(cx + r * (half - 2), bottom(r) - gum) for r in rel[::-1]]
-    draw.polygon(pts(inner_top + inner_bottom, k), fill=(18, 8, 6, 255))
-
+    ids = Image.new("I", (w, h), 0)
+    id_draw = ImageDraw.Draw(ids)
+    edges_img = Image.new("L", (w, h), 0)
+    edge_draw = ImageDraw.Draw(edges_img)
+    teeth = []
     for upper in (True, False):
-        x = cx
-        edges = [cx]
+        x, edges = cx, [cx]
         while True:
             r = (x - cx) / half
-            width = 20.0 * (1.0 - 0.45 * r ** 2)
-            if x + width > cx + half - 6:
+            width = 17.5 * (1.0 - 0.45 * r ** 2)
+            if x + width > cx + half - 5:
                 break
             x += width
             edges.append(x)
-        teeth = list(zip(edges[:-1], edges[1:]))
-        teeth += [(2 * cx - b, 2 * cx - a) for a, b in teeth]
-        for a, b in teeth:
-            r = ((a + b) / 2 - cx) / half
-            gap = 0.9
-            if upper:
-                tooth_shape(draw, a + gap, b - gap, top(r) + gum - 1.0, bite(r) - 0.6, k, True)
-            else:
-                tooth_shape(draw, a + gap, b - gap, bottom(r) - gum + 1.0, bite(r) + 0.6, k, False)
-    for r_rivet in np.linspace(-0.96, 0.96, 9):
-        for edge_fn, off in ((top, -3.6), (bottom, 3.6)):
-            x, y = cx + r_rivet * (half + 4.5), edge_fn(r_rivet) + off
-            draw.ellipse(pts([(x - 1.5, y - 1.5), (x + 1.5, y + 1.5)], k), fill=(90, 90, 92, 255),
-                         outline=OUTLINE + (255,))
-    return layer
+        spans = list(zip(edges[:-1], edges[1:]))
+        spans += [(2 * cx - b, 2 * cx - a) for a, b in spans]
+        for a, b in spans:
+            teeth.append((upper, a, b))
+    missing = {4}
+    for index, (upper, a, b) in enumerate(teeth):
+        if index in missing:
+            continue
+        r = ((a + b) / 2 - cx) / half
+        gap = 0.35
+        root = top(r) - 2.0 if upper else bottom(r) + 2.0
+        tip = bite(r) + (-0.2 if upper else 0.2)
+        tip += rng.uniform(-0.9, 0.4) * (1 if upper else -1)
+        if index in (21,):
+            tip = root + (tip - root) * 0.55
+        chip = rng.choice(["none", "none", "none", "none", "left", "right"])
+        tilt = rng.uniform(-1.1, 1.1)
+        poly = tooth_polygon(a + gap, b - gap, root, tip, tilt, chip)
+        id_draw.polygon(pts(poly, k), fill=index + 1)
+        edge_draw.line(pts(poly + [poly[0]], k), fill=255, width=max(1, int(0.7 * k)))
+        teeth[index] = (upper, a + gap, b - gap, root, tip)
+
+    id_map = np.asarray(ids, np.int32)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32) / k
+    lookup_root = np.zeros(len(teeth) + 1, np.float32)
+    lookup_tip = np.ones(len(teeth) + 1, np.float32)
+    lookup_x0 = np.zeros(len(teeth) + 1, np.float32)
+    lookup_x1 = np.ones(len(teeth) + 1, np.float32)
+    for index, tooth in enumerate(teeth):
+        if len(tooth) == 5:
+            _, x0, x1, root, tip = tooth
+            lookup_root[index + 1], lookup_tip[index + 1] = root, tip
+            lookup_x0[index + 1], lookup_x1[index + 1] = x0, x1
+    f = np.clip((yy - lookup_root[id_map]) / (lookup_tip[id_map] - lookup_root[id_map]), 0, 1)
+    g = np.clip((xx - lookup_x0[id_map]) / (lookup_x1[id_map] - lookup_x0[id_map]), 0, 1)
+    spray = fbm((h, w), seed + 1, base_cells=60, octaves=3)
+    tooth_rgb = gradient_map(np.clip(f + 0.08 * (spray - 0.5), 0, 1), CHROME_STOPS)
+    tooth_rgb *= (0.72 + 0.36 * np.clip(np.sin(np.pi * g), 0, 1) ** 0.6)[..., None]
+    tooth_rgb += iridescence(f * 1.4 + xx / 60.0, 9.0)
+    tooth_rgb *= (0.90 + 0.18 * spray)[..., None]
+    teeth_mask = (id_map > 0).astype(np.float32)
+    edges = np.asarray(edges_img, np.float32) / 255.0
+
+    outside = ndimage.distance_transform_edt(mouth < 0.5) / k
+    lip_noise = fbm((h, w), seed + 2, base_cells=30, octaves=4)
+    lip_width = 5.0 + 2.6 * (lip_noise - 0.5)
+    lips = ((outside > 0) & (outside < lip_width)).astype(np.float32)
+    lip_f = np.clip(outside / np.maximum(lip_width, 0.5), 0, 1)
+    lip_rgb = gradient_map(np.clip(0.50 - 0.36 * lip_f + 0.15 * (spray - 0.5), 0, 1), CHROME_STOPS)
+    lip_rgb += iridescence(lip_f + xx / 45.0, 8.0)
+
+    halo_d = np.maximum(outside - lip_width, 0)
+    halo = 0.42 * np.exp(-halo_d / 2.6) * smoothstep(0.25, 0.75, fbm((h, w), seed + 3, base_cells=24, octaves=4))
+    halo *= (outside >= lip_width)
+    speck = (rng.random((h, w)) < 0.010 * np.exp(-halo_d / 4.0)) & (outside >= lip_width)
+    speck = ndimage.binary_dilation(speck, iterations=1)
+    halo = np.maximum(halo, speck * 0.9)
+
+    drips_img = Image.new("L", (w, h), 0)
+    dd = ImageDraw.Draw(drips_img)
+    for r in rng.uniform(-0.8, 0.8, 9):
+        x = cx + r * half
+        y0 = bottom(r) + 2.5
+        length = rng.uniform(6, 22)
+        dw = rng.uniform(1.0, 1.8)
+        dd.line(pts([(x, y0), (x, y0 + length)], k), fill=255, width=int(dw * k))
+        dd.ellipse(pts([(x - dw * 0.8, y0 + length - dw * 0.8), (x + dw * 0.8, y0 + length + dw * 0.8)], k), fill=255)
+    drips = np.asarray(drips_img, np.float32) / 255.0
+
+    interior = np.array((14, 9, 9), np.float32) + np.array((40, 8, 6), np.float32) * \
+        np.exp(-((yy - 34) / 14) ** 2)[..., None] * 0.6
+    rgb = interior * mouth[..., None]
+    alpha = mouth.copy()
+    rgb = rgb * (1 - teeth_mask[..., None]) + tooth_rgb * teeth_mask[..., None]
+    rgb = rgb * (1 - edges[..., None] * teeth_mask[..., None]) + np.array(OUTLINE, np.float32) * \
+        (edges * teeth_mask)[..., None]
+    silver = np.array((204, 208, 218), np.float32) + iridescence(xx / 50.0, 6.0)
+    for layer, color in ((halo, silver), (drips, silver), (lips, lip_rgb)):
+        rgb = rgb * (1 - layer[..., None]) + color * layer[..., None]
+        alpha = np.maximum(alpha, layer)
+    rgb = rgb / np.maximum(alpha, 1e-3)[..., None] * (alpha[..., None] > 0)
+    rgba = np.dstack([np.clip(rgb, 0, 255), alpha * 255]).astype(np.uint8)
+    image = Image.fromarray(rgba, "RGBA")
+
+    glint = ImageDraw.Draw(image)
+    present = [tooth for tooth in teeth if len(tooth) == 5]
+    for _ in range(7):
+        _, x0, x1, root, tip = present[int(rng.integers(len(present)))]
+        gx = rng.uniform(x0 + 2, x1 - 2)
+        gy = root + (tip - root) * rng.uniform(0.25, 0.45)
+        s = rng.uniform(1.6, 2.6)
+        glint.line(pts([(gx - s, gy), (gx + s, gy)], k), fill=(255, 255, 255, 255), width=max(1, int(0.4 * k)))
+        glint.line(pts([(gx, gy - s), (gx, gy + s)], k), fill=(255, 255, 255, 255), width=max(1, int(0.4 * k)))
+    return image
 
 
-def chrome(rgb, t):
-    """Mirror caps in polished chrome bands."""
-    for panel in (my.MIRROR_L, my.MIRROR_R):
+def spike_ring(draw, center, radius, angles, k, mirrored, length=22.0, base=12.5):
+    """Chrome spikes standing out of the body around a wheel arch."""
+    outline = OUTLINE + (255,)
+    step = np.degrees((base + 3.0) / radius)
+    for deg in np.arange(angles[0], angles[1] + 0.1, step):
+        a = np.radians(deg)
+        radial = np.array([np.cos(a), np.sin(a)])
+        tangent = np.array([-radial[1], radial[0]])
+        root = np.array(center) + radial * (radius + 1.5)
+        tip = root + radial * length
+        left, right = root + tangent * base / 2, root - tangent * base / 2
+        if mirrored:
+            left, right, root, tip = (np.array([SIDE_W - p[0], p[1]]) for p in (left, right, root, tip))
+        draw.polygon(pts([tuple(left), tuple(tip), tuple(right)], k), fill=outline)
+        shrink = 0.80
+        mid = root + (tip - root) * 0.1
+        l2, r2 = mid + (left - root) * shrink, mid + (right - root) * shrink
+        t2 = root + (tip - root) * 0.93
+        draw.polygon(pts([tuple(l2), tuple(t2), tuple(mid)], k), fill=(236, 238, 244, 255))
+        draw.polygon(pts([tuple(mid), tuple(t2), tuple(r2)], k), fill=(108, 114, 126, 255))
+        base_l, base_r = root + (left - root) * 1.15, root + (right - root) * 1.15
+        draw.line(pts([tuple(base_l), tuple(base_r)], k), fill=(60, 58, 56, 255), width=int(2.4 * k))
+
+
+def sprayed_mirrors(rgb, t, seed):
+    """Matte black mirror caps with a faint mist of chrome overspray and speckles."""
+    rng = np.random.default_rng(seed)
+    for panel, flip in ((my.MIRROR_L, False), (my.MIRROR_R, True)):
         mask = t.mask(panel)
-        ys = t.y[mask]
-        f = (ys - ys.min()) / max(ys.max() - ys.min(), 1)
-        value = gradient_map(f, [(0.0, (238, 240, 244)), (0.40, (170, 176, 186)), (0.48, (60, 62, 68)),
-                                 (0.62, (120, 124, 132)), (1.0, (214, 218, 226))])
-        rgb[mask] = value
+        ys, xs = np.nonzero(mask)
+        x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
+        h, w = y1 - y0 + 1, x1 - x0 + 1
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        u = 1.0 - xx / w if flip else xx / w
+        v = yy / h
+        band = np.exp(-(((u + 0.7 * v) - 0.85) / 0.13) ** 2)
+        noise = fbm((h, w), seed + panel, base_cells=6, octaves=4)
+        alpha = smoothstep(0.30, 0.65, band * (0.55 + 0.9 * noise)) * 0.30
+        speck = rng.random((h, w)) < 0.06 * np.exp(-(((u + 0.7 * v) - 0.85) / 0.35) ** 2)
+        alpha = np.maximum(alpha, speck * 0.7)
+        color = gradient_map(np.clip(0.45 + 0.3 * v + 0.25 * (noise - 0.5), 0, 1), CHROME_STOPS)
+        a = alpha * mask[y0:y1 + 1, x0:x1 + 1]
+        patch = rgb[y0:y1 + 1, x0:x1 + 1]
+        rgb[y0:y1 + 1, x0:x1 + 1] = patch * (1 - a[..., None]) + color * a[..., None]
     return rgb
 
 
@@ -686,7 +820,7 @@ def build(output):
     left_canvas, right_canvas = side_canvases()
     rgb, cover = apply_side_canvases(rgb, t, cover, left_canvas, right_canvas)
     rgb, cover = place_upright(rgb, cover, t, hood_mural(t), HOOD_ORIGIN, (HOOD_W, HOOD_H), my.HOOD)
-    rgb, cover = place_upright(rgb, cover, t, joe_grin(), BUMPER_ORIGIN, (BUMPER_W, BUMPER_H), my.FRONT_BUMPER)
+    rgb, cover = place_upright(rgb, cover, t, chrome_grin(), BUMPER_ORIGIN, (BUMPER_W, BUMPER_H), my.FRONT_BUMPER)
     rgb, cover = place_on_template(rgb, cover, painted_text("V8", 60, 44, seed=81, drips=4, tilt=0),
                                    (my.CENTER_X, 912), 0)
     rgb, cover = place_on_template(rgb, cover, painted_text("WITNESS ME", 170, 40, seed=82, drips=6, tilt=0),
@@ -694,7 +828,7 @@ def build(output):
     cover *= (t.panels > 0)
 
     rgb = weather(rgb, t, low, left | right, rng, protect=cover, marks_count=200)
-    rgb = chrome(rgb, t)
+    rgb = sprayed_mirrors(rgb, t, 95)
 
     rivets = Image.new("RGBA", (t.width, t.height), (0, 0, 0, 0))
     rd = ImageDraw.Draw(rivets)
