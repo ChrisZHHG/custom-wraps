@@ -1,10 +1,11 @@
-"""Witness Me: a desert war-car livery with signature artwork on every face.
+"""Witness Me: a desert war-car livery built around the flame-guitar warrior.
 
-Front doors: a red-suited guitarist strapped in front of a speaker wall,
-silhouetted against a huge desert sun, with a flamethrower jet firing
-forward out of the guitar. Rear doors: WITNESS ME in chalky war paint.
-Hood: skull over crossed pistons. Front bumper: a toothy war grin under
-the headlights. Mirrors: chrome. Everything sits on weathered matte black.
+Hood: a full mural of a red-suited guitarist on bungee cords in front of a
+speaker wall, silhouetted against a huge desert sun, firing a flamethrower
+jet out of a double-neck guitar. Front bumper: a clenched grin of long
+horse teeth in a chrome respirator frame. Front doors: WITNESS ME! in
+chalky war paint. Rear doors: skull over crossed pistons. Rear: V8 and
+WITNESS ME. Mirrors: chrome. Everything else is weathered matte black.
 
 Usage: python3 tools/design_witness_me.py [output.png]
 """
@@ -26,12 +27,23 @@ TEXT_FONT = "/usr/share/fonts/opentype/inter/InterDisplay-Black.otf"
 S = 2
 SIDE_W, SIDE_H = int(my.SIDE_LENGTH), int(my.SIDE_HEIGHT)
 
+HS = 3
+HOOD_W, HOOD_H = 280, 210
+HOOD_ORIGIN = (371, 100)
+
+BUMPER_W, BUMPER_H = 400, 64
+BUMPER_ORIGIN = (311, 26)
+BK = 4
+
 CHALK = (236, 232, 220)
 BONE = (233, 226, 208)
 OUTLINE = (12, 10, 9)
-SUIT = (150, 22, 18)
-SUIT_LIGHT = (196, 44, 30)
-MASK = (226, 212, 196)
+SUIT = (158, 22, 18)
+SUIT_LIGHT = (214, 52, 34)
+SUIT_DARK = (92, 12, 10)
+MASK = (232, 218, 200)
+MASK_SHADE = (170, 148, 130)
+STRAP = (56, 38, 26)
 JET_STOPS = [
     (0.00, (110, 20, 10)),
     (0.25, (200, 45, 15)),
@@ -39,167 +51,404 @@ JET_STOPS = [
     (0.75, (255, 202, 62)),
     (1.00, (255, 246, 205)),
 ]
+SKY_STOPS = [
+    (0.00, (22, 9, 7)),
+    (0.30, (78, 26, 12)),
+    (0.60, (176, 70, 24)),
+    (0.85, (240, 140, 48)),
+    (1.00, (255, 192, 92)),
+]
+SUN_STOPS = [
+    (0.00, (255, 246, 196)),
+    (0.55, (255, 204, 88)),
+    (0.85, (250, 146, 44)),
+    (1.00, (232, 98, 30)),
+]
 
-SUN_CENTER, SUN_RADIUS = (352, 96), 62
-GUITARIST_X = 360
-HEADSTOCK = (292, 80)
-JET_CONTROL, JET_END = (170, 50), (24, 40)
+SUN, SUN_R = (110, 70), 62
+GUITAR_BODY = (116, 126)
+HEADSTOCK = (202, 56)
+NECK_GAP = 5.5
+LEG_LEFT = [(122, 136, 19.0), (97, 165, 14.5), (78, 192, 11.5)]
+LEG_RIGHT = [(148, 134, 19.0), (175, 159, 14.5), (197, 192, 11.5)]
+TORSO = [(96, 79), (118, 72), (152, 70), (158, 84), (154, 108), (152, 136), (146, 146), (118, 148),
+         (112, 130), (104, 104)]
+HEAD = (117, 49)
+STRUM_ARM = [(101, 84, 14.0), (78, 113, 11.5), (106, 131, 9.0)]
+FRET_ARM = [(152, 78, 14.0), (176, 108, 11.5), (168, 84, 9.0)]
+CORDS = [((106, 86), (50, -4)), ((148, 82), (188, -4)), ((120, 138), (16, 94)), ((152, 136), (264, 94))]
+JET_CONTROL, JET_END = (230, 36), (236, 22)
+FIREBALL = (234, 34)
 
 
-def scaled(points):
-    return [(x * S, y * S) for x, y in points]
+def pts(points, k):
+    return [(x * k, y * k) for x, y in points]
 
 
-def sun_layer():
-    """Desert sun: yellow core fading to orange and red at the rim, with a glow."""
-    yy, xx = np.mgrid[0:SIDE_H * S, 0:SIDE_W * S].astype(np.float32) / S
-    dist = np.hypot(xx - SUN_CENTER[0], yy - SUN_CENTER[1]) / SUN_RADIUS
-    color = gradient_map(np.clip(dist, 0, 1), [(0.0, (255, 226, 120)), (0.55, (255, 160, 50)),
-                                               (0.9, (240, 92, 28)), (1.0, (205, 60, 22))])
-    alpha = smoothstep(1.02, 0.98, dist) + 0.45 * np.exp(-((dist - 1.0) / 0.25) ** 2) * (dist > 1)
-    rgba = np.dstack([color, np.clip(alpha, 0, 1) * 255]).astype(np.uint8)
+def limb(draw, points, width, fill, k):
+    """Thick jointed stroke through canvas-unit points."""
+    draw.line(pts(points, k), fill=fill, width=int(width * k), joint="curve")
+    r = width * k / 2
+    for x, y in points:
+        draw.ellipse([x * k - r, y * k - r, x * k + r, y * k + r], fill=fill)
+
+
+def tapered(draw, joints, grow, fill, k):
+    """Limb whose width changes from joint to joint: (x, y, width) per joint."""
+    for (x0, y0, w0), (x1, y1, w1) in zip(joints[:-1], joints[1:]):
+        d = np.array([x1 - x0, y1 - y0], np.float64)
+        n = np.array([-d[1], d[0]]) / (np.linalg.norm(d) + 1e-9)
+        r0, r1 = (w0 + grow) / 2, (w1 + grow) / 2
+        quad = [(x0 + n[0] * r0, y0 + n[1] * r0), (x1 + n[0] * r1, y1 + n[1] * r1),
+                (x1 - n[0] * r1, y1 - n[1] * r1), (x0 - n[0] * r0, y0 - n[1] * r0)]
+        draw.polygon(pts(quad, k), fill=fill)
+    for x, y, w in joints:
+        r = (w + grow) / 2
+        draw.ellipse(pts([(x - r, y - r), (x + r, y + r)], k), fill=fill)
+
+
+def outlined_limb(draw, joints, k, fill=SUIT, light=SUIT_LIGHT, dark=SUIT_DARK):
+    """Cartoon limb: dark outline, flat suit color, a shadow side and a highlight stroke."""
+    tapered(draw, joints, 3.4, OUTLINE + (255,), k)
+    tapered(draw, joints, 0.0, fill + (255,), k)
+    shade = [(x + w * 0.22, y + w * 0.10, w * 0.45) for x, y, w in joints]
+    tapered(draw, shade, 0.0, dark + (255,), k)
+    shine = [(x - w * 0.24, y - w * 0.12) for x, y, w in joints]
+    draw.line(pts(shine, k), fill=light + (255,), width=max(1, int(joints[0][2] * 0.2 * k)), joint="curve")
+
+
+def neck_frame():
+    """Unit vector along the guitar neck and its normal."""
+    direction = np.array(HEADSTOCK, np.float64) - np.array(GUITAR_BODY, np.float64)
+    direction /= np.linalg.norm(direction)
+    return direction, np.array([-direction[1], direction[0]])
+
+
+def nozzle():
+    """Muzzle of the flamethrower at the end of the upper neck."""
+    direction, normal = neck_frame()
+    return tuple(np.array(HEADSTOCK) - normal * NECK_GAP + direction * 9.0)
+
+
+def sky_layer():
+    """Dust-hazed dusk sky glowing around a huge desert sun."""
+    h, w = HOOD_H * HS, HOOD_W * HS
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32) / HS
+    dist = np.hypot(xx - SUN[0], yy - SUN[1])
+    glow = np.exp(-(dist / 118.0) ** 2)
+    haze = fbm((h, w), 301, base_cells=6, octaves=5)
+    bands = fbm((h, w // 12 + 1), 302, base_cells=10, octaves=4)
+    bands = np.asarray(Image.fromarray(bands.astype(np.float32), "F").resize((w, h), Image.BILINEAR))
+    sky = gradient_map(np.clip(0.82 * glow + 0.12 * haze + 0.10 * (bands - 0.5), 0, 1), SKY_STOPS)
+
+    rel = np.clip(dist / SUN_R, 0, 1)
+    sun = gradient_map(rel, SUN_STOPS)
+    sun_bands = smoothstep(0.55, 0.62, bands) * smoothstep(0.35, 0.9, (yy - SUN[1]) / SUN_R) * 0.35
+    sun = sun * (1 - sun_bands[..., None]) + np.array((214, 84, 28), np.float32) * sun_bands[..., None]
+    disc = smoothstep(1.01, 0.985, dist / SUN_R)
+    rgb = sky * (1 - disc[..., None]) + sun * disc[..., None]
+    rgba = np.dstack([np.clip(rgb, 0, 255), np.full((h, w), 255.0)]).astype(np.uint8)
     return Image.fromarray(rgba, "RGBA")
 
 
-def draw_speaker(draw, x, y, size):
-    """One cabinet with a chrome-rimmed cone, coordinates in canvas units."""
-    x0, y0, x1, y1 = x * S, y * S, (x + size) * S, (y + size) * S
-    draw.rectangle([x0, y0, x1, y1], fill=(20, 19, 18, 255), outline=(60, 58, 55, 255), width=S)
-    cx, cy, r = (x0 + x1) / 2, (y0 + y1) / 2, size * 0.40 * S
-    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(176, 174, 168, 255))
+def draw_speaker(draw, x, y, size, k):
+    """One cabinet with a chrome-rimmed cone and a warm rim light on top."""
+    x0, y0, x1, y1 = x * k, y * k, (x + size) * k, (y + size) * k
+    draw.rectangle([x0, y0, x1, y1], fill=(20, 19, 18, 255), outline=(74, 70, 64, 255), width=k)
+    draw.line([x0 + k, y0 + k, x1 - k, y0 + k], fill=(196, 106, 48, 255), width=k)
+    cx, cy, r = (x0 + x1) / 2, (y0 + y1) / 2, size * 0.40 * k
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(182, 178, 170, 255))
     r2 = r * 0.82
     draw.ellipse([cx - r2, cy - r2, cx + r2, cy + r2], fill=(36, 35, 34, 255))
     r3 = r * 0.50
-    draw.ellipse([cx - r3, cy - r3, cx + r3, cy + r3], fill=(58, 56, 54, 255))
+    draw.ellipse([cx - r3, cy - r3, cx + r3, cy + r3], fill=(60, 58, 56, 255))
     r4 = r * 0.22
-    draw.ellipse([cx - r4, cy - r4, cx + r4, cy + r4], fill=(120, 118, 112, 255))
+    draw.ellipse([cx - r4, cy - r4, cx + r4, cy + r4], fill=(124, 120, 114, 255))
     hl = r * 0.9
-    draw.arc([cx - hl, cy - hl, cx + hl, cy + hl], 200, 250, fill=(235, 235, 230, 255), width=S)
+    draw.arc([cx - hl, cy - hl, cx + hl, cy + hl], 200, 250, fill=(240, 236, 228, 255), width=k)
+
+
+def draw_horn(draw, cx, base_y, k):
+    """Flared trumpet horn standing on top of a speaker tower."""
+    outline = OUTLINE + (255,)
+    draw.polygon(pts([(cx - 4, base_y), (cx + 4, base_y), (cx + 14, base_y - 22), (cx - 14, base_y - 22)], k),
+                 fill=(156, 150, 140, 255), outline=outline)
+    draw.line(pts([(cx - 2, base_y - 2), (cx - 9, base_y - 20)], k), fill=(226, 222, 214, 255), width=k)
+    draw.ellipse(pts([(cx - 15, base_y - 27), (cx + 15, base_y - 18)], k), fill=(34, 32, 30, 255),
+                 outline=(204, 198, 188, 255), width=k)
 
 
 def speaker_wall_layer():
-    layer = Image.new("RGBA", (SIDE_W * S, SIDE_H * S), (0, 0, 0, 0))
+    """Stepped wall of speaker towers with horns on the tallest stacks."""
+    layer = Image.new("RGBA", (HOOD_W * HS, HOOD_H * HS), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
-    size = 33
-    for row, y in enumerate((110, 143)):
-        for col in range(7):
-            x = 248 + col * size - (row % 2) * 6
-            draw_speaker(draw, x, y, size)
-    for hx in (262, 430):
-        draw.polygon(scaled([(hx - 4, 110), (hx + 4, 110), (hx + 14, 88), (hx - 14, 88)]),
-                     fill=(150, 146, 138, 255), outline=OUTLINE + (255,))
-        draw.ellipse(scaled([(hx - 14, 84), (hx + 14, 92)]), fill=(40, 38, 36, 255), outline=(190, 186, 178, 255))
+    size, bottom = 30, 204
+    heights = (4, 4, 3, 2, 1, 2, 3, 4, 4)
+    for col, rows in enumerate(heights):
+        x = 5 + col * size
+        for row in range(rows):
+            draw_speaker(draw, x, bottom - (row + 1) * size, size, HS)
+    for col in (0, 1, 7, 8):
+        draw_horn(draw, 5 + col * size + size / 2, bottom - 4 * size, HS)
     return layer
 
 
-def limb(draw, points, width, fill):
-    draw.line(scaled(points), fill=fill, width=int(width * S), joint="curve")
-    for x, y in points:
-        r = width * S / 2
-        draw.ellipse([x * S - r, y * S - r, x * S + r, y * S + r], fill=fill)
+def smooth_closed(points, samples=12):
+    """Closed Catmull-Rom curve through the given points."""
+    p = np.array(points, np.float64)
+    n = len(p)
+    out = []
+    for i in range(n):
+        p0, p1, p2, p3 = p[(i - 1) % n], p[i], p[(i + 1) % n], p[(i + 2) % n]
+        for s in np.linspace(0, 1, samples, endpoint=False):
+            out.append(0.5 * ((2 * p1) + (-p0 + p2) * s + (2 * p0 - 5 * p1 + 4 * p2 - p3) * s ** 2
+                              + (-p0 + 3 * p1 - 3 * p2 + p3) * s ** 3))
+    return [tuple(q) for q in out]
 
 
-def guitar_body(angle):
-    """Double-cutaway chrome guitar body, neck pointing along +x before rotation."""
-    k = S * 2
-    body = Image.new("RGBA", (int(48 * k), int(34 * k)), (0, 0, 0, 0))
+GUITAR_OUTLINE = smooth_closed([
+    (-27, 0), (-25, -15), (-16, -24), (-3, -25), (7, -20), (16, -23), (27, -31), (25, -21),
+    (19, -13), (19, 13), (25, 21), (27, 31), (16, 23), (7, 20), (-3, 25), (-16, 24), (-25, 15),
+])
+
+
+def guitar_body(angle, k, scale):
+    """Twin-horn double-neck guitar body in chrome, neck pointing along +x before rotation."""
+    q = k * scale * 2
+    size = (int(64 * q), int(70 * q))
+    body = Image.new("RGBA", size, (0, 0, 0, 0))
     d = ImageDraw.Draw(body)
-    outline = OUTLINE + (255,)
-    shapes = [((4, 5, 32, 31), "lower"), ((20, 8, 40, 28), "upper")]
-    for grow, color in ((1.6, outline), (0.0, (212, 210, 204, 255))):
-        for (x0, y0, x1, y1), _ in shapes:
-            d.ellipse([(x0 - grow) * k, (y0 - grow) * k, (x1 + grow) * k, (y1 + grow) * k], fill=color)
-        d.polygon([((36 - grow) * k, (6 - grow) * k), ((46 + grow) * k, (2 - grow) * k), ((38 + grow) * k, (14 + grow) * k)], fill=color)
-        d.polygon([((36 - grow) * k, (28 + grow) * k), ((46 + grow) * k, (32 + grow) * k), ((38 + grow) * k, (20 - grow) * k)], fill=color)
-    d.ellipse([9 * k, 17 * k, 21 * k, 27 * k], fill=(150, 24, 20, 255))
-    d.line([(16 * k, 13 * k), (34 * k, 17 * k)], fill=(60, 58, 55, 255), width=int(1.4 * k))
-    d.arc([6 * k, 7 * k, 30 * k, 29 * k], 200, 260, fill=(250, 250, 248, 255), width=int(1.2 * k))
-    body = body.resize((body.width // 2, body.height // 2), Image.LANCZOS)
+    ox, oy = 30 * q, 35 * q
+
+    def bp(points, grow=0.0):
+        out = []
+        for x, y in points:
+            r = np.hypot(x, y) + 1e-9
+            out.append((ox + (x + grow * x / r) * q, oy + (y + grow * y / r) * q))
+        return out
+
+    d.polygon(bp(GUITAR_OUTLINE, 1.6), fill=OUTLINE + (255,))
+    d.polygon(bp(GUITAR_OUTLINE), fill=(204, 204, 200, 255))
+    d.polygon(bp([(x * 0.9 - 1.5, y * 0.9 - 1.5) for x, y in GUITAR_OUTLINE[60:150]]), fill=(236, 236, 232, 255))
+    d.polygon(bp([(-14, -14), (2, -12), (6, 12), (-10, 16), (-18, 6)]), fill=(150, 24, 20, 255),
+              outline=OUTLINE + (255,))
+    for neck_y in (-NECK_GAP, NECK_GAP):
+        for px in (-2, 8):
+            d.rounded_rectangle(bp([(px - 2.4, neck_y - 2.6), (px + 2.4, neck_y + 2.6)]), radius=q,
+                                fill=(36, 34, 32, 255))
+        d.line(bp([(-12, neck_y - 2.4), (-12, neck_y + 2.4)]), fill=(70, 68, 64, 255), width=int(1.4 * q))
+        d.line(bp([(-12, neck_y), (19, neck_y)]), fill=(214, 206, 190, 255), width=max(1, int(0.4 * q)))
+    for kx, ky in ((-20, 10), (-15, 16), (-9, 19)):
+        d.ellipse(bp([(kx - 1.6, ky - 1.6), (kx + 1.6, ky + 1.6)]), fill=(232, 228, 220, 255),
+                  outline=OUTLINE + (255,))
+    body = body.resize((size[0] // 2, size[1] // 2), Image.LANCZOS)
     return body.rotate(-angle, resample=Image.BICUBIC, expand=True)
 
 
-def guitarist_layer():
-    """Red-suited guitarist facing the front of the car, harnessed by bungee cords."""
-    layer = Image.new("RGBA", (SIDE_W * S, SIDE_H * S), (0, 0, 0, 0))
+def draw_guitar(layer, k):
+    """Double-neck flame guitar held across the hips, necks raised toward the sky."""
     draw = ImageDraw.Draw(layer)
-    gx = GUITARIST_X
-    for sx, top_x in ((gx - 11, gx - 26), (gx + 11, gx + 28)):
-        draw.line(scaled([(sx, 76), (top_x, 30)]), fill=(80, 78, 72, 255), width=int(1.8 * S))
-
     outline = OUTLINE + (255,)
-    suit = SUIT + (255,)
-    front_leg = [(gx - 5, 108), (gx - 13, 138), (gx - 19, 165)]
-    back_leg = [(gx + 6, 108), (gx + 15, 138), (gx + 22, 165)]
-    for width, color in ((12.5, outline), (9.5, suit)):
-        limb(draw, front_leg, width, color)
-        limb(draw, back_leg, width, color)
-    draw.polygon(scaled([(gx - 29, 163), (gx - 13, 163), (gx - 12, 172), (gx - 31, 172)]), fill=outline)
-    draw.polygon(scaled([(gx + 16, 163), (gx + 32, 163), (gx + 34, 172), (gx + 16, 172)]), fill=outline)
-
-    torso = [(gx - 15, 72), (gx + 15, 72), (gx + 11, 112), (gx - 11, 112)]
-    draw.polygon(scaled(torso), fill=suit, outline=outline, width=int(1.8 * S))
-    draw.line(scaled([(gx - 10, 78), (gx - 5, 108)]), fill=SUIT_LIGHT + (255,), width=int(2.5 * S))
-    draw.line(scaled([(gx - 15, 74), (gx + 15, 92)]), fill=(60, 50, 44, 255), width=int(2 * S))
-
-    back_arm = [(gx + 12, 77), (gx + 19, 95), (gx + 5, 105)]
-    for width, color in ((10, outline), (7, suit)):
-        limb(draw, back_arm, width, color)
-
-    body_center = (gx + 1, 104)
-    neck_dir = np.array([HEADSTOCK[0] - body_center[0], HEADSTOCK[1] - body_center[1]], np.float64)
-    angle = np.degrees(np.arctan2(neck_dir[1], neck_dir[0]))
-    neck_dir /= np.linalg.norm(neck_dir)
-    normal = np.array([-neck_dir[1], neck_dir[0]])
-    for offset in (-3.4, 3.4):
-        start = np.array(body_center) + normal * offset
+    direction, normal = neck_frame()
+    angle = np.degrees(np.arctan2(direction[1], direction[0]))
+    for offset in (-NECK_GAP, NECK_GAP):
+        start = np.array(GUITAR_BODY) + normal * offset
         end = np.array(HEADSTOCK) + normal * offset
-        draw.line(scaled([tuple(start), tuple(end)]), fill=outline, width=int(4.6 * S))
-        draw.line(scaled([tuple(start), tuple(end)]), fill=(118, 74, 38, 255), width=int(2.6 * S))
-    head_block = [tuple(np.array(HEADSTOCK) + normal * k + neck_dir * dd) for k, dd in
-                  ((-7, 0), (7, 0), (7, 8), (-7, 8))]
-    draw.polygon(scaled(head_block), fill=(205, 203, 196, 255), outline=outline)
+        draw.line(pts([tuple(start), tuple(end)], k), fill=outline, width=int(6.2 * k))
+        draw.line(pts([tuple(start), tuple(end)], k), fill=(122, 76, 38, 255), width=int(3.8 * k))
+        for f in np.linspace(0.25, 0.95, 9):
+            p = start + (end - start) * f
+            a, b = p + normal * 1.8, p - normal * 1.8
+            draw.line(pts([tuple(a), tuple(b)], k), fill=(214, 206, 190, 255), width=max(1, int(0.5 * k)))
+        block = [tuple(end + normal * n + direction * dd) for n, dd in ((-4.5, -1), (4.5, -1), (4.5, 9), (-4.5, 9))]
+        draw.polygon(pts(block, k), fill=(212, 208, 200, 255), outline=outline)
+        for f in (2.0, 5.0, 8.0):
+            for side in (-1, 1):
+                peg = end + direction * f + normal * side * 5.6
+                draw.ellipse(pts([tuple(peg - 1.2), tuple(peg + 1.2)], k), fill=(232, 228, 220, 255), outline=outline)
+    tip = np.array(HEADSTOCK) - normal * NECK_GAP + direction * 9.0
+    base = tip - direction * 3.0
+    tube = [tuple(base + normal * 2.4), tuple(tip + normal * 2.0), tuple(tip - normal * 2.0), tuple(base - normal * 2.4)]
+    draw.polygon(pts(tube, k), fill=(64, 62, 58, 255), outline=outline)
 
-    body = guitar_body(angle)
-    layer.alpha_composite(body, (int(body_center[0] * S - body.width / 2), int(body_center[1] * S - body.height / 2)))
+    body = guitar_body(angle, k, 1.12)
+    layer.alpha_composite(body, (int(GUITAR_BODY[0] * k - body.width / 2), int(GUITAR_BODY[1] * k - body.height / 2)))
 
-    front_arm = [(gx - 12, 77), (gx - 24, 89), (gx - 38, 91)]
-    for width, color in ((10, outline), (7, suit)):
-        limb(draw, front_arm, width, color)
 
-    draw.ellipse(scaled([(gx - 8, 56), (gx + 8, 73)]), fill=outline)
-    draw.ellipse(scaled([(gx - 6.5, 57.5), (gx + 6.5, 71.5)]), fill=MASK + (255,))
-    draw.polygon(scaled([(gx - 6, 62), (gx - 1, 63), (gx - 2, 67), (gx - 6, 66)]), fill=outline)
-    draw.polygon(scaled([(gx + 6, 62), (gx + 1, 63), (gx + 2, 67), (gx + 6, 66)]), fill=outline)
-    draw.arc(scaled([(gx - 9, 54), (gx + 9, 75)]), 180, 360, fill=SUIT + (255,), width=int(2.5 * S))
+def draw_head(draw, k):
+    """Red hood around a pale stretched face mask with hollow eyes and a screaming mouth."""
+    outline = OUTLINE + (255,)
+    hx, hy = HEAD
+    draw.ellipse(pts([(hx - 17.5, hy - 19.5), (hx + 17.5, hy + 18.5)], k), fill=outline)
+    draw.ellipse(pts([(hx - 15.5, hy - 17.5), (hx + 15.5, hy + 16.5)], k), fill=SUIT + (255,))
+    draw.chord(pts([(hx - 15.5, hy - 17.5), (hx + 15.5, hy + 16.5)], k), 300, 80, fill=SUIT_DARK + (255,))
+    draw.arc(pts([(hx - 13, hy - 15), (hx + 9, hy + 10)], k), 160, 250, fill=SUIT_LIGHT + (255,), width=int(1.6 * k))
+    draw.ellipse(pts([(hx - 11.5, hy - 12.5), (hx + 11.5, hy + 15.0)], k), fill=(54, 14, 12, 255))
+    draw.ellipse(pts([(hx - 10.0, hy - 11.0), (hx + 10.0, hy + 13.5)], k), fill=MASK + (255,))
+    draw.chord(pts([(hx - 10.0, hy - 11.0), (hx + 10.0, hy + 13.5)], k), 290, 70, fill=MASK_SHADE + (255,))
+    for side in (-1, 1):
+        cx = hx + side * 4.6
+        draw.ellipse(pts([(cx - 3.6, hy - 5.2), (cx + 3.6, hy + 1.6)], k), fill=(70, 44, 40, 255))
+        draw.ellipse(pts([(cx - 2.9, hy - 4.4), (cx + 2.9, hy + 1.2)], k), fill=outline)
+        draw.arc(pts([(cx - 4.0, hy - 1.0), (cx + 4.0, hy + 4.6)], k), 20, 160, fill=MASK_SHADE + (255,),
+                 width=max(1, int(0.7 * k)))
+        draw.line(pts([(cx - side * 0.2, hy + 1.6), (cx + side * 0.6, hy + 4.4)], k), fill=(60, 34, 30, 255),
+                  width=max(1, int(0.8 * k)))
+    draw.line(pts([(hx, hy - 2.5), (hx - 0.6, hy + 4.4)], k), fill=MASK_SHADE + (255,), width=max(1, int(1.0 * k)))
+    for side in (-1, 1):
+        draw.ellipse(pts([(hx + side * 1.6 - 0.8, hy + 4.4), (hx + side * 1.6 + 0.8, hy + 5.6)], k), fill=outline)
+    draw.ellipse(pts([(hx - 5.4, hy + 6.6), (hx + 5.4, hy + 13.4)], k), fill=(196, 140, 128, 255), outline=outline)
+    draw.ellipse(pts([(hx - 4.0, hy + 7.6), (hx + 4.0, hy + 12.6)], k), fill=(36, 6, 6, 255))
+    draw.chord(pts([(hx - 4.0, hy + 7.6), (hx + 4.0, hy + 12.6)], k), 200, 340, fill=(120, 30, 26, 255))
+    for y0 in (-9.0, -7.0):
+        draw.arc(pts([(hx - 6.5, hy + y0), (hx + 6.5, hy + y0 + 4)], k), 200, 340, fill=MASK_SHADE + (255,),
+                 width=max(1, int(0.6 * k)))
+
+
+def guitarist_layer():
+    """Front view of the warrior: power stance, bungee harness, guitar raised to fire."""
+    k = HS
+    layer = Image.new("RGBA", (HOOD_W * k, HOOD_H * k), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    outline = OUTLINE + (255,)
+
+    for start, end in CORDS:
+        draw.line(pts([start, end], k), fill=outline, width=int(3.4 * k))
+        draw.line(pts([start, end], k), fill=(132, 126, 112, 255), width=int(1.6 * k))
+
+    for leg in (LEG_LEFT, LEG_RIGHT):
+        outlined_limb(draw, leg, k)
+    for boot in ([(62, 188), (92, 186), (98, 205), (56, 207)], [(184, 186), (214, 188), (222, 207), (180, 205)]):
+        draw.polygon(pts(boot, k), fill=(28, 24, 22, 255), outline=outline)
+        draw.line(pts([boot[0], boot[1]], k), fill=(96, 90, 82, 255), width=k)
+        draw.line(pts([boot[3], boot[2]], k), fill=(70, 64, 58, 255), width=int(1.5 * k))
+
+    tapered(draw, [(118, 60, 10.0), (124, 76, 12.0)], 3.4, outline, k)
+    tapered(draw, [(118, 60, 10.0), (124, 76, 12.0)], 0.0, SUIT + (255,), k)
+    torso = smooth_closed(TORSO, 8)
+    draw.polygon(pts(torso, k), fill=outline)
+    inner = [(x + (134 - x) * 0.05, y + (108 - y) * 0.04) for x, y in torso]
+    draw.polygon(pts(inner, k), fill=SUIT + (255,))
+    draw.polygon(pts([(140, 74), (152, 72), (156, 86), (152, 110), (150, 136), (144, 144), (138, 144)], k),
+                 fill=SUIT_DARK + (255,))
+    draw.line(pts([(104, 86), (110, 108), (118, 134)], k), fill=SUIT_LIGHT + (255,), width=int(3.2 * k), joint="curve")
+    draw.line(pts([(110, 98), (130, 100), (146, 96)], k), fill=SUIT_DARK + (255,), width=int(1.2 * k), joint="curve")
+    for strap in ([(104, 80), (150, 140)], [(150, 76), (118, 142)], [(113, 134), (152, 131)]):
+        draw.line(pts(strap, k), fill=outline, width=int(5.6 * k))
+        draw.line(pts(strap, k), fill=STRAP + (255,), width=int(3.8 * k))
+    for cx, cy in ((131, 106), (106, 86), (148, 82), (120, 138), (152, 136)):
+        draw.ellipse(pts([(cx - 2.8, cy - 2.8), (cx + 2.8, cy + 2.8)], k), fill=(196, 192, 184, 255), outline=outline)
+
+    draw_head(draw, k)
+    draw_guitar(layer, k)
+    draw = ImageDraw.Draw(layer)
+
+    outlined_limb(draw, STRUM_ARM, k)
+    outlined_limb(draw, FRET_ARM, k)
+    for x, y, _ in (STRUM_ARM[-1], FRET_ARM[-1]):
+        draw.ellipse(pts([(x - 6.4, y - 6.4), (x + 6.4, y + 6.4)], k), fill=outline)
+        draw.ellipse(pts([(x - 5.0, y - 5.0), (x + 5.0, y + 5.0)], k), fill=(40, 34, 30, 255))
+        draw.arc(pts([(x - 3.8, y - 3.8), (x + 3.8, y + 3.8)], k), 190, 260, fill=(120, 110, 100, 255), width=k)
     return layer
 
 
-def jet_layer(seed):
-    """Flamethrower jet from the headstock toward the front, ending in smoke."""
-    width, height = SIDE_W * S, SIDE_H * S
-    t_path = np.linspace(0, 1, 400)
-    p0, p1, p2 = (np.array(p, np.float64) for p in (HEADSTOCK, JET_CONTROL, JET_END))
-    path = ((1 - t_path) ** 2)[:, None] * p0 + (2 * (1 - t_path) * t_path)[:, None] * p1 + (t_path ** 2)[:, None] * p2
-    tree = cKDTree(path * S)
-    yy, xx = np.mgrid[0:height, 0:width]
+def jet_layer(width, height, k, p0, p1, p2, seed, max_half=30.0):
+    """Flamethrower jet along a quadratic curve, widening into a smoky fireball."""
+    w, h = width * k, height * k
+    t_path = np.linspace(0, 1, 500)
+    a, b, c = (np.array(p, np.float64) for p in (p0, p1, p2))
+    path = ((1 - t_path) ** 2)[:, None] * a + (2 * (1 - t_path) * t_path)[:, None] * b + (t_path ** 2)[:, None] * c
+    tree = cKDTree(path * k)
+    yy, xx = np.mgrid[0:h, 0:w]
     dist, idx = tree.query(np.column_stack([xx.ravel(), yy.ravel()]))
-    dist = dist.reshape(height, width) / S
-    t = t_path[idx].reshape(height, width)
-    turb = fbm((height, width), seed, base_cells=24, octaves=4)
-    half = (2.5 + 26.0 * t ** 0.85) * (0.8 + 0.5 * turb)
+    dist = dist.reshape(h, w) / k
+    t = t_path[idx].reshape(h, w)
+    turb = fbm((h, w), seed, base_cells=20, octaves=5)
+    half = (4.0 + max_half * t ** 0.6) * (0.75 + 0.6 * turb)
     inner = 1.0 - dist / half
-    heat = np.clip(0.85 * inner + 0.40 * (1.0 - t), 0, 1)
+    heat = np.clip(0.85 * inner + 0.45 * (1.0 - t), 0, 1)
     color = gradient_map(heat, JET_STOPS)
-    alpha = smoothstep(0.0, 0.18, inner) * (1.0 - smoothstep(0.80, 1.0, t))
-    smoke_zone = smoothstep(0.70, 1.0, t) * smoothstep(-0.6, 0.3, inner)
-    smoke = smoke_zone * smoothstep(0.45, 0.75, fbm((height, width), seed + 1, base_cells=16, octaves=4))
-    color = color * (1 - smoke[..., None]) + np.array((40, 36, 34), np.float32) * smoke[..., None]
-    alpha = np.maximum(alpha, smoke * 0.85)
-    bloom = np.exp(-((xx / S - HEADSTOCK[0]) ** 2 + (yy / S - HEADSTOCK[1]) ** 2) / 30.0)
-    color = color * (1 - bloom[..., None]) + np.array((255, 250, 225), np.float32) * bloom[..., None]
+    alpha = smoothstep(0.0, 0.2, inner) * (1.0 - smoothstep(0.85, 1.0, t))
+    smoke_zone = smoothstep(0.65, 1.0, t) * smoothstep(-0.7, 0.2, inner)
+    smoke = smoke_zone * smoothstep(0.45, 0.75, fbm((h, w), seed + 1, base_cells=14, octaves=4))
+    color = color * (1 - smoke[..., None]) + np.array((44, 36, 32), np.float32) * smoke[..., None]
+    alpha = np.maximum(alpha, smoke * 0.8)
+    bloom = np.exp(-((xx / k - a[0]) ** 2 + (yy / k - a[1]) ** 2) / 40.0)
+    color = color * (1 - bloom[..., None]) + np.array((255, 252, 230), np.float32) * bloom[..., None]
     alpha = np.maximum(alpha, bloom)
     rgba = np.dstack([np.clip(color, 0, 255), np.clip(alpha, 0, 1) * 255]).astype(np.uint8)
     return Image.fromarray(rgba, "RGBA")
+
+
+def fireball_layer(center, radius, seed):
+    """Billowing fireball: hot core, turbulent orange body and a sooty rim."""
+    h, w = HOOD_H * HS, HOOD_W * HS
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32) / HS
+    dist = np.hypot(xx - center[0], yy - center[1]) / radius
+    turb = fbm((h, w), seed, base_cells=10, octaves=5)
+    shape = dist - 0.55 * (turb - 0.5)
+    heat = np.clip(1.15 - shape, 0, 1)
+    color = gradient_map(heat, JET_STOPS)
+    soot = smoothstep(0.75, 1.0, shape) * smoothstep(1.25, 1.0, shape)
+    color = color * (1 - 0.7 * soot[..., None]) + np.array((40, 30, 26), np.float32) * 0.7 * soot[..., None]
+    alpha = smoothstep(1.25, 1.05, shape)
+    rgba = np.dstack([np.clip(color, 0, 255), alpha * 255]).astype(np.uint8)
+    return Image.fromarray(rgba, "RGBA")
+
+
+def embers_layer(seed, around, spread, count):
+    """Glowing sparks scattered around the flame."""
+    rng = np.random.default_rng(seed)
+    layer = Image.new("RGBA", (HOOD_W * HS, HOOD_H * HS), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    for _ in range(count):
+        x = around[0] + rng.normal(0, spread[0])
+        y = around[1] + rng.normal(0, spread[1])
+        r = rng.uniform(0.5, 1.6) * HS
+        color = (255, int(rng.uniform(150, 235)), int(rng.uniform(40, 120)), 255)
+        draw.ellipse([x * HS - r, y * HS - r, x * HS + r, y * HS + r], fill=color)
+    return layer.filter(ImageFilter.GaussianBlur(0.3 * HS))
+
+
+def canvas_field(field, origin, size):
+    """Template field seen in an upright canvas that is placed rotated by 180 degrees."""
+    x0, y0 = origin
+    w, h = size
+    return field[y0:y0 + h, x0:x0 + w][::-1, ::-1]
+
+
+def hood_mural(t):
+    """Upright hood mural (top = windshield) at HS samples per template pixel."""
+    art = sky_layer()
+    for layer in (speaker_wall_layer(), guitarist_layer()):
+        art.alpha_composite(layer)
+    art.alpha_composite(fireball_layer(FIREBALL, 36.0, 63))
+    art.alpha_composite(jet_layer(HOOD_W, HOOD_H, HS, nozzle(), JET_CONTROL, JET_END, 61, max_half=16.0))
+    art.alpha_composite(embers_layer(62, (222, 36), (30, 24), 70))
+
+    rgb = np.asarray(art.convert("RGB"), np.float32)
+    edge = canvas_field(t.edge_distance, HOOD_ORIGIN, (HOOD_W, HOOD_H))
+    edge = np.asarray(Image.fromarray(edge.astype(np.float32), "F").resize(art.size, Image.BILINEAR))
+    rough = fbm(edge.shape, 303, base_cells=14, octaves=4)
+    burn = 1.0 - smoothstep(2.0, 11.0, edge + 7.0 * (rough - 0.5))
+    rgb = rgb * (1 - burn[..., None]) + np.array((16, 12, 10), np.float32) * burn[..., None]
+    grime = 0.86 + 0.14 * fbm(edge.shape, 304, base_cells=40, octaves=4)
+    rgb *= grime[..., None]
+    return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB")
+
+
+def place_upright(rgb, cover, t, image, origin, size, panel):
+    """Downsample an upright canvas, turn it 180 degrees and paint it onto one panel."""
+    small = image.resize(size, Image.LANCZOS).transpose(Image.ROTATE_180)
+    data = np.asarray(small.convert("RGBA"), np.float32)
+    x0, y0 = origin
+    w, h = size
+    region = t.mask(panel)[y0:y0 + h, x0:x0 + w]
+    a = data[..., 3] / 255.0 * region
+    patch = rgb[y0:y0 + h, x0:x0 + w]
+    rgb[y0:y0 + h, x0:x0 + w] = patch * (1 - a[..., None]) + data[..., :3] * a[..., None]
+    cover[y0:y0 + h, x0:x0 + w] = np.maximum(cover[y0:y0 + h, x0:x0 + w], a)
+    return rgb, cover
 
 
 def painted_text(text, box_w, box_h, seed, color=CHALK, drips=10, tilt=-3.0):
@@ -241,53 +490,6 @@ def painted_text(text, box_w, box_h, seed, color=CHALK, drips=10, tilt=-3.0):
     return Image.fromarray(rgba, "RGBA").rotate(tilt, resample=Image.BICUBIC, expand=True)
 
 
-def side_canvases():
-    """Left and right side artwork in car-side view, plus the side lettering."""
-    art = Image.new("RGBA", (SIDE_W * S, SIDE_H * S), (0, 0, 0, 0))
-    for layer in (sun_layer(), speaker_wall_layer(), guitarist_layer(), jet_layer(61)):
-        art.alpha_composite(layer)
-    left = art.copy()
-    right = art.transpose(Image.FLIP_LEFT_RIGHT)
-    line1 = painted_text("WITNESS", 172, 50, seed=71, drips=7)
-    line2 = painted_text("ME!", 104, 64, seed=72, drips=4)
-    left.alpha_composite(line1, (int(470 * S), int(36 * S)))
-    left.alpha_composite(line2, (int(500 * S), int(84 * S)))
-    right.alpha_composite(line1, (int(234 * S), int(36 * S)))
-    right.alpha_composite(line2, (int(268 * S), int(84 * S)))
-    return left, right
-
-
-def sample_canvas(canvas, rows, cols):
-    """Bilinear sample of a premultiplied RGBA canvas at canvas-pixel coordinates."""
-    data = np.asarray(canvas, np.float32) / 255.0
-    alpha = data[..., 3]
-    premul = data[..., :3] * alpha[..., None]
-    coords = [rows, cols]
-    a = ndimage.map_coordinates(alpha, coords, order=1, mode="constant")
-    rgb = np.stack([ndimage.map_coordinates(premul[..., c], coords, order=1, mode="constant")
-                    for c in range(3)], axis=-1)
-    return rgb * 255.0, a
-
-
-def apply_side_art(rgb, t, cover):
-    left_canvas, right_canvas = side_canvases()
-    return apply_side_canvases(rgb, t, cover, left_canvas, right_canvas)
-
-
-def apply_side_canvases(rgb, t, cover, left_canvas, right_canvas):
-    """Map car-side-view canvases (front at left / front at right) onto both sides."""
-    left_mask, right_mask, u, v = my.side_fields(t)
-    for mask, canvas, flip in ((left_mask, left_canvas, False), (right_mask, right_canvas, True)):
-        ys, xs = np.nonzero(mask)
-        cu = (1.0 - u[ys, xs]) if flip else u[ys, xs]
-        rows = v[ys, xs] * SIDE_H * S
-        cols = cu * SIDE_W * S
-        premul, a = sample_canvas(canvas, rows, cols)
-        rgb[ys, xs] = rgb[ys, xs] * (1 - a[:, None]) + premul
-        cover[ys, xs] = np.maximum(cover[ys, xs], a)
-    return rgb, cover
-
-
 def skull_emblem(size=(240, 210)):
     """Skull over crossed pistons, drawn upright."""
     w, h = size[0] * S * 2, size[1] * S * 2
@@ -311,25 +513,65 @@ def skull_emblem(size=(240, 210)):
     d = ImageDraw.Draw(image)
     cx = size[0] / 2
 
-    def pts(points):
+    def sp(points):
         return [(x * k, y * k) for x, y in points]
 
-    d.ellipse(pts([(cx - 56, 24), (cx + 56, 130)]), fill=outline)
-    d.polygon(pts([(cx - 50, 100), (cx + 50, 100), (cx + 40, 150), (cx - 40, 150)]), fill=outline)
-    d.rounded_rectangle(pts([(cx - 34, 140), (cx + 34, 186)]), radius=10 * k, fill=outline)
-    d.ellipse(pts([(cx - 52, 28), (cx + 52, 126)]), fill=BONE + (255,))
-    d.polygon(pts([(cx - 46, 100), (cx + 46, 100), (cx + 37, 146), (cx - 37, 146)]), fill=BONE + (255,))
-    d.rounded_rectangle(pts([(cx - 30, 143), (cx + 30, 182)]), radius=8 * k, fill=BONE + (255,))
-    d.polygon(pts([(cx - 40, 86), (cx - 10, 94), (cx - 10, 118), (cx - 34, 114)]), fill=outline)
-    d.polygon(pts([(cx + 40, 86), (cx + 10, 94), (cx + 10, 118), (cx + 34, 114)]), fill=outline)
-    d.polygon(pts([(cx - 7, 124), (cx + 7, 124), (cx, 138)]), fill=outline)
+    d.ellipse(sp([(cx - 56, 24), (cx + 56, 130)]), fill=outline)
+    d.polygon(sp([(cx - 50, 100), (cx + 50, 100), (cx + 40, 150), (cx - 40, 150)]), fill=outline)
+    d.rounded_rectangle(sp([(cx - 34, 140), (cx + 34, 186)]), radius=10 * k, fill=outline)
+    d.ellipse(sp([(cx - 52, 28), (cx + 52, 126)]), fill=BONE + (255,))
+    d.polygon(sp([(cx - 46, 100), (cx + 46, 100), (cx + 37, 146), (cx - 37, 146)]), fill=BONE + (255,))
+    d.rounded_rectangle(sp([(cx - 30, 143), (cx + 30, 182)]), radius=8 * k, fill=BONE + (255,))
+    d.polygon(sp([(cx - 40, 86), (cx - 10, 94), (cx - 10, 118), (cx - 34, 114)]), fill=outline)
+    d.polygon(sp([(cx + 40, 86), (cx + 10, 94), (cx + 10, 118), (cx + 34, 114)]), fill=outline)
+    d.polygon(sp([(cx - 7, 124), (cx + 7, 124), (cx, 138)]), fill=outline)
     for i in range(-3, 4):
         x = cx + i * 8.5
-        d.line(pts([(x, 150), (x, 176)]), fill=outline, width=int(2.2 * k))
-    d.line(pts([(cx - 30, 162), (cx + 30, 162)]), fill=outline, width=int(2.2 * k))
-    d.line(pts([(cx + 12, 32), (cx + 6, 48), (cx + 16, 58), (cx + 8, 74)]), fill=outline, width=int(2 * k))
-    d.line(pts([(cx - 20, 36), (cx - 26, 52)]), fill=outline, width=int(1.6 * k))
+        d.line(sp([(x, 150), (x, 176)]), fill=outline, width=int(2.2 * k))
+    d.line(sp([(cx - 30, 162), (cx + 30, 162)]), fill=outline, width=int(2.2 * k))
+    d.line(sp([(cx + 12, 32), (cx + 6, 48), (cx + 16, 58), (cx + 8, 74)]), fill=outline, width=int(2 * k))
+    d.line(sp([(cx - 20, 36), (cx - 26, 52)]), fill=outline, width=int(1.6 * k))
     return image.resize((size[0] * S, size[1] * S), Image.LANCZOS)
+
+
+def side_canvases():
+    """Left and right side lettering and emblems in car-side view."""
+    left = Image.new("RGBA", (SIDE_W * S, SIDE_H * S), (0, 0, 0, 0))
+    right = left.copy()
+    line1 = painted_text("WITNESS", 182, 56, seed=71, drips=7)
+    line2 = painted_text("ME!", 112, 70, seed=72, drips=4)
+    skull = skull_emblem().resize((100 * S, 88 * S), Image.LANCZOS)
+    for canvas, x1, x2, xs in ((left, 254, 291, 486), (right, 875 - 254 - 182, 875 - 291 - 112, 875 - 486 - 100)):
+        canvas.alpha_composite(line1, (int(x1 * S), int(48 * S)))
+        canvas.alpha_composite(line2, (int(x2 * S), int(100 * S)))
+        canvas.alpha_composite(skull, (int(xs * S), int(46 * S)))
+    return left, right
+
+
+def sample_canvas(canvas, rows, cols):
+    """Bilinear sample of a premultiplied RGBA canvas at canvas-pixel coordinates."""
+    data = np.asarray(canvas, np.float32) / 255.0
+    alpha = data[..., 3]
+    premul = data[..., :3] * alpha[..., None]
+    coords = [rows, cols]
+    a = ndimage.map_coordinates(alpha, coords, order=1, mode="constant")
+    rgb = np.stack([ndimage.map_coordinates(premul[..., c], coords, order=1, mode="constant")
+                    for c in range(3)], axis=-1)
+    return rgb * 255.0, a
+
+
+def apply_side_canvases(rgb, t, cover, left_canvas, right_canvas):
+    """Map car-side-view canvases (front at left / front at right) onto both sides."""
+    left_mask, right_mask, u, v = my.side_fields(t)
+    for mask, canvas, flip in ((left_mask, left_canvas, False), (right_mask, right_canvas, True)):
+        ys, xs = np.nonzero(mask)
+        cu = (1.0 - u[ys, xs]) if flip else u[ys, xs]
+        rows = v[ys, xs] * SIDE_H * S
+        cols = cu * SIDE_W * S
+        premul, a = sample_canvas(canvas, rows, cols)
+        rgb[ys, xs] = rgb[ys, xs] * (1 - a[:, None]) + premul
+        cover[ys, xs] = np.maximum(cover[ys, xs], a)
+    return rgb, cover
 
 
 def place_on_template(rgb, cover, layer, center, angle, scale_to=None):
@@ -347,41 +589,77 @@ def place_on_template(rgb, cover, layer, center, angle, scale_to=None):
     return rgb, np.maximum(cover, a)
 
 
-def war_grin(rgb, t, cover):
-    """Dark mouth with bone teeth across the front bumper, corners curling up."""
-    mask = t.mask(my.FRONT_BUMPER)
-    half = 196.0
-    rel = (t.x - my.CENTER_X) / half
-    lower = 28.0 + 46.0 * rel ** 2
-    upper = 84.0 - 6.0 * rel ** 2
-    mouth = mask & (np.abs(rel) < 1.0) & (t.y > lower) & (t.y < upper)
-    rgb[mouth] = (44, 10, 8)
+def tooth_shape(draw, x0, x1, root, tip, k, upper):
+    """One long horse tooth from its root at the gum to a rounded biting edge."""
+    outline = OUTLINE + (255,)
+    r = (x1 - x0) * 0.32
+    y0, y1 = (root, tip) if upper else (tip, root)
+    draw.rounded_rectangle(pts([(x0, y0), (x1, y1)], k), radius=r * k, fill=(222, 206, 160, 255),
+                           outline=outline, width=max(1, int(0.9 * k)))
+    stain = (root, root + (tip - root) * 0.35) if upper else (root - (root - tip) * 0.35, root)
+    draw.rectangle(pts([(x0 + 0.9, min(stain)), (x1 - 0.9, max(stain))], k), fill=(168, 132, 80, 150))
+    draw.line(pts([(x0 + (x1 - x0) * 0.28, y0 + 2), (x0 + (x1 - x0) * 0.28, y1 - 2)], k),
+              fill=(250, 244, 222, 200), width=max(1, int(0.8 * k)))
 
-    layer = Image.new("RGBA", (t.width, t.height), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    fill, edge = BONE + (255,), OUTLINE + (255,)
-    for i in range(-6, 7):
-        x = my.CENTER_X + i * 28.0
-        r = (x - my.CENTER_X) / half
-        if abs(r) > 0.92:
-            continue
-        top = 84.0 - 6.0 * r ** 2
-        bot = 28.0 + 46.0 * r ** 2
-        gap = top - bot
-        d.polygon([(x - 12, top), (x + 12, top), (x, top - min(22, gap * 0.48))], fill=fill, outline=edge)
-        xl = x + 14
-        rl = (xl - my.CENTER_X) / half
-        if abs(rl) < 0.88:
-            bl = 28.0 + 46.0 * rl ** 2
-            tl = 84.0 - 6.0 * rl ** 2
-            d.polygon([(xl - 11, bl), (xl + 11, bl), (xl, bl + min(18, (tl - bl) * 0.42))], fill=fill, outline=edge)
-    data = np.asarray(layer, np.float32)
-    a = data[..., 3] / 255.0 * mask
-    rgb = rgb * (1 - a[..., None]) + data[..., :3] * a[..., None]
-    lips = mask & (np.abs(rel) < 1.02) & ((np.abs(t.y - lower) < 1.6) | (np.abs(t.y - upper) < 1.6))
-    rgb[lips] = OUTLINE
-    cover = np.maximum(cover, np.where(mouth, 1.0, 0.0))
-    return rgb, np.maximum(cover, a)
+
+def joe_grin():
+    """Upright bumper canvas: clenched horse teeth framed by a chrome respirator rim."""
+    k = BK
+    w, h = BUMPER_W, BUMPER_H
+    layer = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    cx, half = w / 2, 178.0
+
+    def top(r):
+        return 9.0 - 4.0 * r ** 2
+
+    def bottom(r):
+        return 56.0 - 34.0 * r ** 2
+
+    def bite(r):
+        return top(r) + 0.6 * (bottom(r) - top(r))
+
+    rel = np.linspace(-1, 1, 181)
+    upper_edge = [(cx + r * half, top(r)) for r in rel]
+    lower_edge = [(cx + r * half, bottom(r)) for r in rel[::-1]]
+    rim_out = [(cx + r * (half + 6), top(r) - 5) for r in rel] + [(cx + r * (half + 6), bottom(r) + 5) for r in rel[::-1]]
+    draw.polygon(pts(rim_out, k), fill=OUTLINE + (255,))
+    rim = [(cx + r * (half + 4.5), top(r) - 3.6) for r in rel] + \
+          [(cx + r * (half + 4.5), bottom(r) + 3.6) for r in rel[::-1]]
+    draw.polygon(pts(rim, k), fill=(176, 180, 186, 255))
+    draw.line(pts([(cx + r * (half + 3), top(r) - 2.4) for r in rel], k), fill=(244, 246, 250, 255), width=k)
+    draw.polygon(pts(upper_edge + lower_edge, k), fill=(84, 24, 20, 255), outline=OUTLINE + (255,))
+
+    gum = 3.2
+    inner_top = [(cx + r * (half - 2), top(r) + gum) for r in rel]
+    inner_bottom = [(cx + r * (half - 2), bottom(r) - gum) for r in rel[::-1]]
+    draw.polygon(pts(inner_top + inner_bottom, k), fill=(18, 8, 6, 255))
+
+    for upper in (True, False):
+        x = cx
+        edges = [cx]
+        while True:
+            r = (x - cx) / half
+            width = 20.0 * (1.0 - 0.45 * r ** 2)
+            if x + width > cx + half - 6:
+                break
+            x += width
+            edges.append(x)
+        teeth = list(zip(edges[:-1], edges[1:]))
+        teeth += [(2 * cx - b, 2 * cx - a) for a, b in teeth]
+        for a, b in teeth:
+            r = ((a + b) / 2 - cx) / half
+            gap = 0.9
+            if upper:
+                tooth_shape(draw, a + gap, b - gap, top(r) + gum - 1.0, bite(r) - 0.6, k, True)
+            else:
+                tooth_shape(draw, a + gap, b - gap, bottom(r) - gum + 1.0, bite(r) + 0.6, k, False)
+    for r_rivet in np.linspace(-0.96, 0.96, 9):
+        for edge_fn, off in ((top, -3.6), (bottom, 3.6)):
+            x, y = cx + r_rivet * (half + 4.5), edge_fn(r_rivet) + off
+            draw.ellipse(pts([(x - 1.5, y - 1.5), (x + 1.5, y + 1.5)], k), fill=(90, 90, 92, 255),
+                         outline=OUTLINE + (255,))
+    return layer
 
 
 def chrome(rgb, t):
@@ -405,9 +683,10 @@ def build(output):
     rgb = matte_black(t)
     cover = np.zeros(shape, np.float32)
 
-    rgb, cover = apply_side_art(rgb, t, cover)
-    rgb, cover = place_on_template(rgb, cover, skull_emblem(), (my.CENTER_X, 203), 180, scale_to=(200, 175))
-    rgb, cover = war_grin(rgb, t, cover)
+    left_canvas, right_canvas = side_canvases()
+    rgb, cover = apply_side_canvases(rgb, t, cover, left_canvas, right_canvas)
+    rgb, cover = place_upright(rgb, cover, t, hood_mural(t), HOOD_ORIGIN, (HOOD_W, HOOD_H), my.HOOD)
+    rgb, cover = place_upright(rgb, cover, t, joe_grin(), BUMPER_ORIGIN, (BUMPER_W, BUMPER_H), my.FRONT_BUMPER)
     rgb, cover = place_on_template(rgb, cover, painted_text("V8", 60, 44, seed=81, drips=4, tilt=0),
                                    (my.CENTER_X, 912), 0)
     rgb, cover = place_on_template(rgb, cover, painted_text("WITNESS ME", 170, 40, seed=82, drips=6, tilt=0),
@@ -419,9 +698,9 @@ def build(output):
 
     rivets = Image.new("RGBA", (t.width, t.height), (0, 0, 0, 0))
     rd = ImageDraw.Draw(rivets)
-    ring = t.mask(my.HOOD, my.LIFTGATE) & (t.edge_distance > 7.5) & (t.edge_distance < 9.0)
-    for x, y in scatter_points(ring, 38, rng):
-        draw_rivet(rd, x, y)
+    ring = t.mask(my.HOOD, my.LIFTGATE) & (t.edge_distance > 4.5) & (t.edge_distance < 6.0)
+    for x, y in scatter_points(ring, 34, rng):
+        draw_rivet(rd, x, y, r=2.6)
     data = np.asarray(rivets, np.float32)
     a = data[..., 3:4] / 255.0
     rgb = rgb * (1 - a) + data[..., :3] * a

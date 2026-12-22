@@ -231,15 +231,35 @@ def rear_card(wrap_path, scale=1.55):
     return image.resize((int(width * scale), int(height * scale)), Image.LANCZOS)
 
 
+def front_card(wrap_path, scale=1.5):
+    """Flat front view: hood and front bumper turned upright as seen from in front of the car."""
+    wrap = np.asarray(Image.open(wrap_path).convert("RGBA"))
+    texture = fill_transparent(wrap)
+    front_parts = Template(my.TEMPLATE_PATH).mask(my.HOOD, my.FRONT_BUMPER)
+    x0, y0, x1, y1 = 258, 0, 766, 312
+    alpha = np.where(front_parts, wrap[..., 3], 0)[y0:y1, x0:x1].astype(np.float32) / 255.0
+    rgb = texture[y0:y1, x0:x1].astype(np.float32)
+    rgb, alpha = rgb[::-1, ::-1], alpha[::-1, ::-1]
+    height, width = alpha.shape
+    yy = np.linspace(0, 1, height)[:, None]
+    rgb = rgb * (0.90 + 0.14 * yy)[..., None]
+    background = np.array([18, 18, 20], np.float32)
+    out = background * (1 - alpha[..., None]) + rgb * alpha[..., None]
+    image = Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
+    return image.resize((int(width * scale), int(height * scale)), Image.LANCZOS)
+
+
 def build_sheet(wrap_path, output_path, title=None):
     left, right = render_views(wrap_path)
     crop = (20, 250, 880, 800)
     left, right = left.crop(crop), right.crop(crop)
     rear = rear_card(wrap_path)
+    front = front_card(wrap_path)
     pad, label_h = 24, 40
     header = 70 if title else 0
     width = left.width * 2 + pad * 3
-    height = header + label_h + left.height + pad + label_h + rear.height + pad * 2
+    bottom_h = max(front.height, rear.height)
+    height = header + label_h + left.height + pad + label_h + bottom_h + pad * 2
     sheet = Image.new("RGB", (width, height), (18, 18, 20))
     draw = ImageDraw.Draw(sheet)
     label_font = ImageFont.truetype(FONT_PATH, 26)
@@ -250,10 +270,14 @@ def build_sheet(wrap_path, output_path, title=None):
     draw.text((left.width + pad * 2, top + 6), "右前方", font=label_font, fill=(170, 170, 175))
     sheet.paste(left, (pad, top + label_h))
     sheet.paste(right, (left.width + pad * 2, top + label_h))
-    rear_top = top + label_h + left.height + pad
-    rear_x = (width - rear.width) // 2
-    draw.text((rear_x, rear_top + 6), "车尾（尾门 + 后保险杠，平面示意）", font=label_font, fill=(170, 170, 175))
-    sheet.paste(rear, (rear_x, rear_top + label_h))
+    row_top = top + label_h + left.height + pad
+    half = width // 2
+    front_x = (half - front.width) // 2
+    rear_x = half + (half - rear.width) // 2
+    draw.text((front_x, row_top + 6), "车头（引擎盖 + 前保险杠，站在车前看）", font=label_font, fill=(170, 170, 175))
+    draw.text((rear_x, row_top + 6), "车尾（尾门 + 后保险杠，平面示意）", font=label_font, fill=(170, 170, 175))
+    sheet.paste(front, (front_x, row_top + label_h))
+    sheet.paste(rear, (rear_x, row_top + label_h))
     sheet.save(output_path, optimize=True)
     print(f"{output_path}: {sheet.size[0]}x{sheet.size[1]}")
 
