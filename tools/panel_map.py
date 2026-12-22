@@ -10,26 +10,10 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 
+from wrap_lib import find_panels
+
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-MIN_PANEL_PIXELS = 300
 MAX_BYTES = 1_000_000
-
-
-def find_panels(template_rgba):
-    """Label each enclosed white region of the template as one panel."""
-    alpha = template_rgba[..., 3]
-    rgb = template_rgba[..., :3].astype(int)
-    white = (alpha > 200) & (rgb.min(axis=-1) > 200)
-    labels, count = ndimage.label(white)
-    sizes = ndimage.sum(white, labels, range(1, count + 1))
-    panels = [i + 1 for i, s in enumerate(sizes) if s > MIN_PANEL_PIXELS]
-    return labels, panels
-
-
-def panel_order_key(labels, panel_id):
-    """Sort panels top-to-bottom, then left-to-right, by centroid."""
-    ys, xs = np.nonzero(labels == panel_id)
-    return (round(ys.mean() / 60), xs.mean())
 
 
 def distinct_color(index, total):
@@ -79,8 +63,8 @@ def draw_label(draw, x, y, radius, text):
 
 def build(template_path, output_path):
     template = np.array(Image.open(template_path).convert("RGBA"))
-    labels, panels = find_panels(template)
-    panels.sort(key=lambda p: panel_order_key(labels, p))
+    labels, count = find_panels(template)
+    panels = list(range(1, count + 1))
 
     canvas = np.zeros_like(template)
     canvas[..., 3] = template[..., 3]
